@@ -1,0 +1,29 @@
+{
+    "tesla.apvizmodels":
+    {
+        "title": "Car Models",
+        "url": "about:blank",
+        "allowedUrls": [
+            "^about:blank$"
+        ],
+        "platforms": [ "ice", "infoz" ],
+        "regions": [ "CN" ],
+        "useBrowserDeepLink": false,
+        "showLoading": false,
+        "iconImage": "./icon_apvizmodels.png",
+        "buttonImage": "./loading_apvizmodels.png",
+        "showInLauncher": true,
+        "allowInDrive": true,
+        "allowedWithBaseConnectivity": true,
+        "audioChannelName": "apvizmodels",
+        "canMaximizeAppWindow": false,
+        "showAppWindowTopBar": false,
+        "appWindowDefaultOpensToMaximized": false,
+        "verticalOffsetForTopAppWindowBar": 0,
+        "zoom": {
+            "default": 0.0
+        },
+        "appSignalsLoadingFinished": false,
+        "loadingTransitionMsBeforeShow": 0
+    }
+}

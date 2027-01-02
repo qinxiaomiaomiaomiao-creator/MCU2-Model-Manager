@@ -1,0 +1,47 @@
+#!/bin/bash
+
+export CHROMIUM_CONFIG_INSTANCE_ID="tesla.apvizmodels"
+export CHROMIUM_CONFIG_X11_WINDOW_NAME="WebApp.tesla.apvizmodels"
+export CHROMIUM_CONFIG_SHOW_ADDRESS_BAR="false"
+export CHROMIUM_CONFIG_STARTING_URL="about:blank"
+export CHROMIUM_CONFIG_EXTENSIONS=()
+export CHROMIUM_CONFIG_REQUIRES_WEBSOCKET="false"
+export CHROMIUM_CONFIG_ALLOW_BASE_CONNECTIVITY="true"
+export CHROMIUM_CONFIG_ENABLE_NAVIGATION_GESTURES="false"
+export CHROMIUM_CONFIG_ENABLE_PINCH_TO_ZOOM="false"
+export CHROMIUM_CONFIG_START_WITH_CLEAN_CACHE="true"
+export CHROMIUM_CONFIG_ENABLE_INTEL_LOW_END_FLAGS="true"
+export CHROMIUM_CONFIG_SANDBOX_PROFILE="chromium-nointernet"
+
+# The page is drawn by apviz-modelsd, exactly like CarPlay's (see MCU2-CarPlay/webapp/tesla.carplay/config):
+# instead of Chromium a small shell process is started that asks apviz-modelsd for the window.
+if [[ ! -f "/run/thirdparty/apviz-models/use-chromium" ]] \
+   && [[ -x "/run/thirdparty/apviz-models/apviz-models-shell" ]]; then
+    if [[ "$0" == "./control/c" || "$0" == *"/control/c" ]]; then
+        /run/thirdparty/apviz-models/apviz-models-shell --notify wake >/dev/null 2>&1 || true
+    elif [[ "$0" == "./control/p" || "$0" == *"/control/p" ]]; then
+        /run/thirdparty/apviz-models/apviz-models-shell --notify pause >/dev/null 2>&1 || true
+    elif [[ "$0" == "./run" || "$0" == *"/chromium/run" ]] && [[ "$PWD" == *"/chromium" ]]; then
+        echo "tesla.apvizmodels: native page (no Chromium)"
+        # Keep stock chromium-input lifecycle intact for QtCar's ExternalDirectTouchView
+        svctl_up "chromium-input" restart || true
+        # Ensure freezer:/chromium cgroup exists so runit control/p (cgfreeze) & control/c (cgthaw) succeed
+        mkdir -p /sys/fs/cgroup/freezer/chromium 2>/dev/null || true
+        SHELL_CMD=(/run/thirdparty/apviz-models/apviz-models-shell
+            --name "${CHROMIUM_CONFIG_X11_WINDOW_NAME}"
+            --width "${TIDK_WINDOW_WIDTH:-1180}"
+            --height "${TIDK_WINDOW_HEIGHT:-1040}"
+            --socket "/run/thirdparty/apviz-models/shell.sock")
+        if command -v chpst >/dev/null 2>&1; then
+            SHELL_CMD=(chpst -u chromium:chromium "${SHELL_CMD[@]}")
+        fi
+        if command -v taskset >/dev/null 2>&1; then
+            SHELL_CMD=(taskset -c 0,2,3 "${SHELL_CMD[@]}")
+        fi
+        if [ -d /sys/fs/cgroup/freezer/chromium ] && command -v cgexec >/dev/null 2>&1; then
+            exec cgexec -g freezer:/chromium "${SHELL_CMD[@]}"
+        else
+            exec "${SHELL_CMD[@]}"
+        fi
+    fi
+fi
