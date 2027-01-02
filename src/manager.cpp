@@ -5,6 +5,7 @@
 #include "common/log.h"
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <sys/stat.h>
 #include <sys/resource.h>
@@ -33,6 +34,13 @@ int64_t free_space(const std::string& path) {
 std::string folder(std::string key) {
     std::replace(key.begin(), key.end(), '/', '.');
     return key;
+}
+// A livery can rename its asset directory. Only reuse mesh/texture data of the same kind.
+std::string asset_key(const ModelFile& f) {
+    if (f.path.size() < 5) return {};
+    const auto suffix = f.path.substr(f.path.size() - 5);
+    if (suffix != ".mesh" && suffix != ".stex") return {};
+    return f.sha256 + suffix + std::to_string(f.size);
 }
 std::string picture_name(const ModelFile& f) { return f.sha256.substr(0, 20) + ".jpg"; }
 bool good_picture(const std::string& dir, const ModelFile& f) { return file_size(dir + "/" + picture_name(f)) == f.size; }
@@ -763,6 +771,8 @@ void Manager::do_pictures(const std::string& key) {
 }
 
 void Manager::do_download(const std::string& key) {
+    std::map<std::string, std::vector<size_t>> wanted;
+    std::map<std::string, std::vector<ModelFile>> donors;
     bool by_file = false;
     int64_t all = 0;
     Model m;
@@ -777,8 +787,20 @@ void Manager::do_download(const std::string& key) {
         r = s->repo;
         commit = s->commit;
         by_file = s->builtin;
-        if (by_file) all = m.size;
-        else for (const auto& x : s->models) all += x.download;
+        if (by_file) {
+            all = m.size;
+            for (size_t i = 0; i < m.files.size(); ++i) {
+                const auto id = asset_key(m.files[i]);
+                if (!id.empty()) wanted[id].push_back(i);
+            }
+            // Snapshot candidates under the lock. A removed or damaged ZIP is just a miss.
+            const auto source = r.link(), prefix = r.id() + "/";
+            for (const auto& old : installed_) {
+                if (old.source != source || old.key != prefix + old.model.id) continue;
+                const auto path = dir("models/") + folder(old.key) + "/files.zip";
+                for (const auto& f : old.model.files) if (wanted.count(asset_key(f))) donors[path].push_back(f);
+            }
+        } else for (const auto& x : s->models) all += x.download;
     }
     const std::string part = dir("tmp/archive.zip"), fresh = dir("tmp/model"), home = dir("models/") + folder(key);
     const std::string files = dir("tmp/files");
@@ -808,14 +830,39 @@ void Manager::do_download(const std::string& key) {
         if (!make_dirs(files)) return fail("没能写入车机");
         const std::string prefix = m.root.empty() ? "" : m.root + "/";
         int64_t done = 0;
+        std::vector<bool> local(m.files.size());
+        for (const auto& [path, candidates] : donors) {
+            if (cancel_ || wanted.empty()) break;
+            Zip z;
+            if (!z.open(path)) continue;
+            for (const auto& f : candidates) {
+                if (cancel_ || wanted.empty()) break;
+                const auto match = wanted.find(asset_key(f));
+                if (match == wanted.end()) continue;
+                const auto* e = z.find(f.path);
+                std::string data;
+                if (!e || e->size != f.size || !z.unpack(*e, data) || sha256(data) != f.sha256) continue;
+                // Use the same temporary files and final manifest verification as network data.
+                for (const auto i : match->second) {
+                    if (cancel_) return fail("");
+                    if (!write_file(files + "/" + std::to_string(i), data)) return fail("没能写入车机");
+                    local[i] = true;
+                    done += f.size;
+                }
+                wanted.erase(match);
+                progress(done);
+            }
+        }
         for (size_t i = 0; i < m.files.size() && !cancel_;) {
             // Bound curl's argument list even on large catalogs. Fetch limits concurrency to eight.
             std::vector<Fetch::Item> batch;
             for (; i < m.files.size() && batch.size() < 48; ++i) {
+                if (local[i]) continue;
                 const auto& f = m.files[i];
                 batch.push_back({r.file_urls(commit, prefix + f.path), files + "/" + std::to_string(i),
                                  std::max<int64_t>(1, f.size), f.size});
             }
+            if (batch.empty()) break;
             got = fetch.get(batch, cancel_, [&](int64_t n) { progress(done + n); });
             if (got != Fetch::Result::Ok) break;
             for (const auto& f : batch) done += f.size;

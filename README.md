@@ -122,7 +122,7 @@ umount -l /usr/tesla/UI/assets/ap_visualization.zip && sv restart apviz   # 手�
 
 - 默认内置订阅公开仓库 [`qinxiaomiaomiaomiao-creator/tesla-apviz-models`](https://github.com/qinxiaomiaomiaomiao-creator/tesla-apviz-models)。订阅地址不带分支名，每次检查更新时解析默认分支的提交。已有自定义订阅和本地模型会保留。
 - 需要上游模型时，在“订阅”页手动添加 [DooperJ/tesla-apviz-models](https://github.com/DooperJ/tesla-apviz-models)。旧的个人库 `@feat/mission-s` 订阅自动合并到默认源，已保存的默认源设置优先。旧分支安装的车模保留原来的本地编号，可能与新库中的同款车型分开显示。
-- 刷新列表时每款车只取一张封面，打开详情后再加载环绕图和状态图。内置库按清单对应的提交下载所选车型的资源及胎压图，日夜同图只取一次。资源大小或 SHA-256 不符时终止安装。自定义 GitHub 和 GitLab 订阅仍下载仓库归档。
+- 刷新列表时每款车只取一张封面，打开详情后再加载环绕图和状态图。内置库按清单对应的提交下载所选车型的资源及胎压图，日夜同图只取一次。内置库已有车型的网格和贴图（`.mesh`、`.stex`）经大小和 SHA-256 校验后可跨车型复用，无需额外缓存。校验不符会重新下载，下载后仍不符则终止安装。自定义 GitHub 和 GitLab 订阅仍下载仓库归档。
 - `base_sha256` 中的 `untested` 表示尚未验证。只有匹配当前原厂包摘要的车型才显示为已测试。
 - 仓库目录结构、差异包格式说明和导入工具见 [`tesla-apviz-models/docs/format.md`](https://github.com/qinxiaomiaomiaomiao-creator/tesla-apviz-models/blob/main/docs/format.md)。
 - 支持链接写法：`https://github.com/用户/仓库`、`https://gitlab.com/组/仓库`、`gitlab+https://自建地址/组/仓库`，末尾可加 `@分支或标签`。

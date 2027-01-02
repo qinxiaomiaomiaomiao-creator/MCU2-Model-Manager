@@ -430,6 +430,87 @@ void test_manager() {
     }
 }
 
+void test_reuse() {
+    World w;
+    Repo source;
+    std::string error;
+    CHECK(Repo::parse(w.cfg.builtin, source, error));
+    const auto red = source.id() + "/red", blue = source.id() + "/blue";
+    const auto home = w.cfg.home + "/models/" + source.id() + ".";
+    const auto asked = w.web + "/asked";
+    Manager m(w.cfg);
+    m.start();
+    CHECK(settled(m));
+
+    // The custom archive has identical mesh data. It is not a donor for the built-in source.
+    w.publish("gitlab.com/other/cars", 'd', {}, true);
+    CHECK(m.add_source("https://gitlab.com/other/cars", error) && settled(m));
+    CHECK(m.snapshot().models.size() == 1);
+    m.download(m.snapshot().models[0].key);
+    CHECK(settled(m) && m.snapshot().models[0].state == State::Downloaded);
+    CHECK(read_file(asked).find("%archive%") != std::string::npos);
+
+    const auto offer = [&](char rev, const std::string& paint) {
+        World::Offer o;
+        o.scene = "body";
+        o.path = "Ego/" + paint + "/wheel.mesh";
+        w.publish("github.com/me/cars", rev, o);
+        const auto base = w.web + "/raw.githubusercontent.com%me%cars%" + std::string(40, rev) + "%";
+        Json manifest;
+        CHECK(Json::parse(read_file(base + "apviz.json"), manifest));
+        Json model = manifest["models"].items().front(), files = model["files"], models = Json::array();
+        files.push(World::entry("Ego/" + paint + "/studio.stex", "stex"));
+        files.push(World::entry("Ego/" + paint + "/paint.shader", "code"));
+        models.push(model.set("id", paint).set("files", files));
+        CHECK(write_file(base + "apviz.json", manifest.set("models", models).dump()));
+        CHECK(write_file(base + "res%Ego%" + paint + "%studio.stex", "stex"));
+        CHECK(write_file(base + "res%Ego%" + paint + "%paint.shader", "code"));
+        m.check(true);
+        CHECK(settled(m) && find(m.snapshot(), source.id() + "/" + paint));
+        CHECK(write_file(asked, ""));
+    };
+    offer('a', "red");
+    m.download(red);
+    CHECK(settled(m) && find(m.snapshot(), red)->state == State::Downloaded);
+    CHECK(read_file(asked).find("red%wheel.mesh") != std::string::npos);
+    const auto donor = home + "red/files.zip", original = sha256_file(donor);
+    offer('b', "blue");
+
+    // Half of the bytes are local. Cancel the remaining network batch, then retry.
+    CHECK(write_file(w.web + "/slow", ""));
+    m.download(blue);
+    for (int i = 0; i < 500 && !w.count(asked); ++i) ::usleep(10000);
+    const auto job = m.snapshot().job;
+    CHECK(w.count(asked) && job.kind == Job::Kind::Download && job.key == blue && job.progress == 0.5);
+    m.cancel();
+    CHECK(settled(m) && !m.snapshot().message_bad && find(m.snapshot(), blue)->state == State::Available);
+    CHECK(list_dir(w.cfg.home + "/tmp").empty() && sha256_file(donor) == original);
+    CHECK(::unlink((w.web + "/slow").c_str()) == 0 && write_file(asked, ""));
+
+    m.download(blue);
+    CHECK(settled(m) && find(m.snapshot(), blue)->state == State::Downloaded);
+    const auto requests = read_file(asked);
+    CHECK(w.count(asked) == 2 && requests.find("blue%paint.shader") != std::string::npos &&
+          requests.find("Model_3.tscn") != std::string::npos);
+    const auto verify = [&] {
+        Zip z;
+        CHECK(z.open(home + "blue/files.zip") && z.entries().size() == 4);
+        CHECK(text_of(z, "Ego/blue/wheel.mesh") == "mesh" && text_of(z, "Ego/blue/studio.stex") == "stex");
+        CHECK(list_dir(w.cfg.home + "/tmp").empty() && w.scene() == "own");
+    };
+    verify();
+
+    // A valid ZIP with a same-size wrong mesh and a truncated texture must fall back per file.
+    m.remove(blue);
+    make_zip(donor, {{"Ego/red/wheel.mesh", "oops"}, {"Ego/red/studio.stex", "s"}});
+    CHECK(write_file(asked, ""));
+    m.download(blue);
+    CHECK(settled(m) && find(m.snapshot(), blue)->state == State::Downloaded);
+    CHECK(w.count(asked) == 4 && read_file(asked).find("blue%wheel.mesh") != std::string::npos &&
+          read_file(asked).find("blue%studio.stex") != std::string::npos);
+    verify();
+}
+
 void test_recovery() {
     World w;
     Repo repo;
@@ -1211,6 +1292,7 @@ int main(int argc, char** argv) {
     }
     if (what.empty() || what == "parts") test_parts();
     if (what.empty() || what == "zip") test_zip();
+    if (what.empty() || what == "manager" || what == "catalog" || what == "reuse") test_reuse();
     if (what.empty() || what == "manager" || what == "catalog") { test_manager(); test_recovery(); test_sources(); test_look(); }
     if (what.empty() || what == "manager") { test_fullscreen_versions(); test_fullscreen(); }
     if (what.empty() || what == "page") test_page(argc > 2 ? argv[2] : "", argc > 3 ? argv[3] : "");
